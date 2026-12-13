@@ -1,0 +1,52 @@
+name: Build MRS
+
+on:
+    push:
+        paths:
+            - "source/**"
+    workflow_dispatch:
+
+permissions:
+    contents: write
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Download mihomo
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  url=$(gh api repos/MetaCubeX/mihomo/releases/latest \
+                    --jq '.assets[] | select(.name | test("^mihomo-linux-amd64-v[0-9.]+\\.gz$")) | .browser_download_url' | head -1)
+                  echo "Downloading $url"
+                  curl -sL "$url" | gzip -d > mihomo
+                  chmod +x mihomo
+                  ./mihomo -v
+
+            - name: Convert source yaml to mrs
+              run: |
+                  mkdir -p ruleset
+                  for f in source/*.yaml; do
+                    name=$(basename "$f" .yaml)
+                    case "$name" in
+                      *-ip) type=ipcidr ;;
+                      *)    type=domain ;;
+                    esac
+                    ./mihomo convert-ruleset "$type" yaml "$f" "ruleset/$name.mrs"
+                    echo "built ruleset/$name.mrs"
+                  done
+
+            - name: Commit mrs if changed
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "github-actions[bot]@users.noreply.github.com"
+                  git add ruleset/
+                  if git diff --cached --quiet; then
+                    echo "no changes"
+                  else
+                    git commit -m "build: update mrs rulesets"
+                    git push
+                  fi
